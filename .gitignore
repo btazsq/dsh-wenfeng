@@ -1,0 +1,9 @@
+# 每个会话的工具开关与文风选择，属于本机运行状态
+state.json
+state.json.tmp
+
+# 调试时从 app.asar 抽出来的副本
+.dump/
+
+node_modules/
+*.log
