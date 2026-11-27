@@ -137,18 +137,65 @@ const NOVEL_BAD = `他一掌击碎测力碑，声音不大却带着不容置疑�
   check('#4b light still touches nothing', lite.text, '凝心聚力、真抓实干、提质增效。')
 }
 
-/* ── #4 max：动结构，但只删命中的那个分句 ── */
+/* ── #4 max：动结构，但只删命中的那个分句，不毁句子 ── */
 {
   const n = applyDeslop(NOVEL_BAD, { mode: 'novel', strength: 'max' })
   hasNot('#4 novel max drops 命运的齿轮', n.text, '命运的齿轮')
-  hasNot('#4 novel max drops 这一夜注定', n.text, '这一夜注定')
   has('#4 novel max keeps the action that preceded it', n.text, '所有人都震惊了')
-  has('#4 novel max unwraps the negation', n.text, '他输不起')
-  hasNot('#4 novel max loses no clause content', n.text, '不是他不想赢')
+  // 单独成段、整句都是套话的，整句删掉才对（长度闸 + 白名单收尾词双保险）。
+  hasNot('#4 novel max drops a pure-boilerplate paragraph', n.text, '这一夜注定无人入眠')
+  // 否定翻转现在只报不改（见 #4c），原文必须一字不动。
+  has('#4 novel max leaves negate-then-flip alone', n.text, '不是他不想赢，而是他输不起')
+  // 引导语能安全删掉时才删。
+  has('#4 novel max drops the lead-in and keeps the rest', n.text, '他必须往前走')
+  hasNot('#4 novel max lead-in is gone', n.text, '这意味着')
 
   const o = applyDeslop(OFFICE_BAD, { mode: 'office', strength: 'max' })
   hasNot('#4 office max drops the boilerplate ending', o.text, '谱写高质量发展新篇章')
   has('#4 office max keeps the lead-in clause', o.text, '我单位将以此次工作为契机')
+}
+
+/* ── #4c 反例回归：这些句子机器猜错一次就毁原意，必须一字不动 ──
+ * 每一条都是实测过的坏结果（旧版 `notis` 用 to:'$1' 机械展开造成的）：
+ *   他不是别人，是他亲哥   → 他他亲哥           主语重复
+ *   这不是退让，是等一个机会 → 这等一个机会       主语错位
+ *   「不是怕她，是怕她真的会动手」 → 怕她真的会动手 丢掉主体，意思变了
+ * 「这意味着什么？」「由此可见端倪。」删引导语会剩「什么？」「端倪。」。
+ */
+{
+  const untouched = [
+    '他不是别人，是他亲哥。',
+    '这不是退让，是等一个机会。',
+    '人群安静下来。不是怕她，是怕她真的会动手。',
+    '不是因为天冷，是因为心冷。',
+    '他不是不想赢，是输不起。',
+    '这意味着什么？',
+    '由此可见端倪。',
+    '这是命运的齿轮。',
+    '他这一夜注定要失眠，但他不在乎。',
+    '声音不大，却平静得像在宣判。',
+    // 长度闸：句子够长就说明后面挂着真事，套话词对上了也不许整句删。
+    '命运的齿轮，从他出生那天起就咬得死死的。',
+    '这一夜注定不平凡，他杀了人。',
+  ]
+  for (const src of untouched) {
+    const r = applyDeslop(src, { mode: 'novel', strength: 'max', punct: false })
+    check(`#4c untouched: ${src}`, r.text, src)
+  }
+
+  // 整句就是套话的，删掉才对 —— 守卫不是为了把功能关掉。
+  for (const src of ['这一夜，注定无人入眠。', '命运的齿轮，已经开始转动。', '新的篇章，就要开始了。']) {
+    const r = applyDeslop(src, { mode: 'novel', strength: 'max', punct: false })
+    check(`#4c pure boilerplate dropped: ${src}`, r.text, '')
+  }
+
+  // 能安全删的仍要删。
+  const ok = applyDeslop('这意味着他必须往前走。', { mode: 'novel', strength: 'max', punct: false })
+  check('#4c safe lead-in still dropped', ok.text, '他必须往前走。')
+
+  const mid = applyDeslop('所有人都震惊了，命运的齿轮开始转动。', { mode: 'novel', strength: 'max', punct: false })
+  has('#4c real clause survives', mid.text, '所有人都震惊了')
+  hasNot('#4c grand summation dropped', mid.text, '命运的齿轮')
 }
 
 /* ── #5 台词里的口语不动（skipQuoted） ── */
