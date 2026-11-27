@@ -312,27 +312,27 @@ const sections = (sid) => [...(sectionsByAgent.get(sid)?.keys() ?? [])]
   await settle()
 }
 
-// #6 文风 + 关工具：提示词节在，但 wenfeng_tone 不挂（它绕开 restriction）
+// #6 文风 + 关工具：提示词节在，但 wenfeng_deslop 不挂（它绕开 restriction）
 {
   const sid = 'sess-tone-off'
   const agent = boot(sid)
-  await post({ session: sid, tools: false, tone: 'fish-tone' })
+  await post({ session: sid, tools: false, tone: 'office' })
   await settle()
   check('#6 tone section present', sections(sid), ['wenfeng:tone'])
   check('#6 tone tool not registered', ownTools(sid), ['wenfeng_tools_on'])
   check('#6 only gate visible', visibleNames(agent), ['wenfeng_tools_on'])
 }
 
-// #7 文风 + 开工具：wenfeng_tone 挂上且可执行
+// #7 文风 + 开工具：wenfeng_deslop 挂上且可执行
 {
   const sid = 'sess-tone-on'
   const agent = boot(sid)
-  await post({ session: sid, tone: 'fish-tone' })
+  await post({ session: sid, tone: 'office' })
   await settle()
   check('#7 tone section', sections(sid), ['wenfeng:tone'])
-  check('#7 tone tool registered', ownTools(sid), ['wenfeng_tone'])
-  check('#7 tone tool visible', visibleNames(agent).includes('wenfeng_tone'), true)
-  ok('#7 tone executable', typeof agent.ctx.tools.view(sid).visible.get('wenfeng_tone')?.execute === 'function')
+  check('#7 tone tool registered', ownTools(sid), ['wenfeng_deslop'])
+  check('#7 tone tool visible', visibleNames(agent).includes('wenfeng_deslop'), true)
+  ok('#7 tone executable', typeof agent.ctx.tools.view(sid).visible.get('wenfeng_deslop')?.execute === 'function')
 }
 
 // #8 挂闸门失败（register 抛错）→ 必须保持全开，不能把工具藏起来

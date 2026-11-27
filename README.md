@@ -5,7 +5,8 @@
 1. **工具调用开关**（默认「开」）。关掉之后，这个会话里**只剩一个工具**能用：
    「工具定义开启」（`wenfeng_tools_on`）。模型调用它，就把本会话的工具调用重新打开，
    其余工具一次性全部回来。开关工具只在关着的时候存在，打开之后它自己就消失了。
-2. **文风优化器下拉**。目前一档：**鱼群拓扑（人味）**，参考 [MX3a48c5/dsh-fish-tone](https://github.com/MX3a48c5/dsh-fish-tone)。
+2. **去 AI 味优化器下拉**。两档：**办公文档**、**小说**。选了哪一档，就再展开一块
+   参数调整器（力度 / 标点 / 检查项 / 试一段）。
 
 设置是**按会话**存的，写在插件目录的 `state.json`（可用 `DSH_WENFENG_STATE` 改路径）。
 
@@ -25,8 +26,8 @@ schema 不合法），就整段放弃、工具保持全开 —— 宁可工具�
 又没有任何办法打开」的死局。restriction 抛错时同样把口子撤掉。挂失败不记状态，
 下一次 `tools/change` 会自动重试。
 
-顺带一提：`wenfeng_tone` 也是 own-scope 工具，绕开 restriction，所以关掉工具调用时
-它干脆不注册 —— 否则「只想留一个口子」会变成「口子 + 文风工具」。
+顺带一提：`wenfeng_deslop` 也是 own-scope 工具，绕开 restriction，所以关掉工具调用时
+它干脆不注册 —— 否则「只想留一个口子」会变成「口子 + 去味工具」。
 
 ## 两条硬规则
 
@@ -47,25 +48,88 @@ schema 不合法），就整段放弃、工具保持全开 —— 宁可工具�
 拿到 undefined 并不往父层找，而是直接抛 `ToolExecutorUnavailableError`。于是插件一
 卸载 / 热重载，该会话每轮 `turn/start` 都在 `systemPrompt.assemble()` 里炸掉，彻底卡死。
 
-## 鱼群拓扑这一档做了什么
+## 参考了哪些工程
 
-两半：
+去 AI 味这件事已经有成规模的现成工程，本插件不另起一套，只把它们的结论做成
+可执行的规则。来源写在 `lib/deslop.js` 的文件头：
 
-- **提示词**：在系统提示词里挂一节「说话的松紧」（order 921），让模型自己就这么说话 —— 犹豫半秒、句尾小尾巴、少而精的废话、语病配额、事实不动、关系词挂出来、要求严谨时整节失效。
-- **确定性工具 `wenfeng_tone`**：把已经写好的话往人的方向掰一点点。正反两遍扫描（双向鱼群拓扑）：正向只跟前面一句握手（挂尾巴，邻居挂了我更容易挂），反向只跟后面一句握手（学犹豫）。跳过代码块、行内代码、URL、路径、表格、标题、列表。同一个 `seed` + 同一段文字 → 同一个结果。
+| 用在哪 | 参考工程 | 借了什么 |
+| --- | --- | --- |
+| 办公文档 | [larashero3-dotcom/lieflat-gongwen](https://github.com/larashero3-dotcom/lieflat-gongwen) | 102 万字公文语料统计：句长中位 53-56 字、顿号密度、60-72% 不用百分比、「必须/应当」0.56‰、依据式开头只占 6-8% |
+| 办公文档 | [Liuxiangjian-ai/official-document-skill](https://github.com/Liuxiangjian-ai/official-document-skill) | V1.3 的 humanizer 二次审稿七查（意义膨胀 / 假深刻动词链 / 模糊主体 / 规则三连 / 同义词轮换 / 元话语 / 万能结论）、判断强度五级 |
+| 小说 | [zenstory-ai/oh-story-claudecode](https://github.com/zenstory-ai/oh-story-claudecode) 的 `story-deslop` | 三层诊断（表达 / 用笔 / 故事）、分级禁词索引、竖屏节奏 20-27 字、身体反应删除测试、改稿权限（新增动机要先问作者） |
+| 通用 | [ai-zixun/humanizer-zh](https://github.com/ai-zixun/humanizer-zh) | 八条核心规则里的翻译腔、空泛大词、机械结构、标点排版 |
 
-`strength`：`off` / `light`（默认）/ `normal` / `max`。
+`lieflat-gongwen` 是 PolyForm Noncommercial 许可，所以这里**只借统计结论、没有拷贝它的
+任何文本或代码**；其余三个是 MIT。规则本身（正则、阈值、删除策略）都是本仓库自己写的。
+
+## 去 AI 味这一档做了什么
+
+两半，分工是「提示词管新写的，工具管已经写好的」：
+
+- **提示词**：在系统提示词里挂一节（order 921），把上表的结论写成「怎么写」的规矩。
+  办公文档一档讲真实公文长什么样、必须清掉的七种痕迹、判断强度怎么对上事实、收尾；
+  小说一档讲表达层（竖屏节奏、身体反应删除测试）、用笔层（篇幅落在爽点）、故事层
+  改稿权限（哪些能直接改、哪些必须先问作者）。
+- **确定性工具 `wenfeng_deslop`**：把已经写好的话过一遍机器能做的清理。
+
+三档力度，语义是硬的：
+
+| 力度 | 做什么 |
+| --- | --- |
+| `light` 轻 | **一个字都不改**，只出体检清单。适合原文不敢动、先看看哪里像 AI |
+| `normal` 中 | 只删机器能安全判断的：引导语、推导句（「综上所述」「这意味着」「由此可见」），以及**整句都是口号**的分句。句式不动 |
+| `max` 强 | 连否定翻转（「不是 A，而是 B」→ B）、万能结论（删掉「谱写…新篇章」那个分句）、口号分句里夹着实词的也一起处理 |
+
+公文套话（「凝心聚力」「真抓实干」「走深走实」「提质增效」这类）在 `normal` 档就会动，
+但只删**纯口号分句**，三条边界都是实测踩出来的：
+
+- 分句里除了口号还有实词 → 不动。「真抓实干，推动项目落地」删前一半就把事删没了；
+- 分句在**句首** → 不动。「他真抓实干，把道路修好了」删掉首句主语就丢了，
+  剩下「把道路修好了」读起来像另一个人；
+- 整句都是口号且删完一字不剩 → 保守放弃（`visibleLen < 4` 分支）。
+
+删除只丢命中分句自己那个分隔符，前一个逗号留着 —— 否则「走深走实，提质增效，为……」
+删中间那句会粘成「走深走实为……」，两个分句粘一起是病句。
+
+设计上有一条硬约束：**机器猜错一次就毁原意，所以能不删就不删。**
+`max` 的删除也是删**分句**而不是整句 —— 「所有人都震惊了，命运的齿轮开始转动」
+只该丢后半句，整句删会把真事一起删掉。删完剩不到四个字且原句只有这一个分句时，
+才整句删；剩下半截不成句的（命中的是主干）就放手不动，留给模型判断。
+
+**永远不动的东西**：代码块、行内代码、URL、路径（`D:\work\a--b.md` 的 `--` 不会被改成
+`——`）、表格、HTML 注释。小说档还把成对引号里的台词排除在「否定翻转 / 引号强调」
+之外 —— 台词里「不是我不去，是我去不了」是正常口语。
+
+体检清单里的每一项都是 `review`（该改）或 `advisory`（只是密集，未必该动），
+带命中次数、密度、和最多三条样例。工具只报不改的项（模糊主体、意义膨胀、
+微动作复读、模板比喻）是因为它们**需要看上下文**，改了容易编造事实。
+
+## 面板上的参数调整器
+
+选了一档之后面板里会展开：
+
+- **力度**：三格分段器（轻 / 中 / 强），当前档一句话说明。
+- **标点**：开关。打开就统一省略号 `……`、破折号 `——`，办公文档档顺带把「」换成 “”。
+- **检查项**：两列网格，每一项可以单独关掉，带全选 / 全不选。加粗的是 `review` 项，
+  hover 显示该项在查什么。
+- **试一段**：贴一段文字当场看效果，显示「AI 味指数 78 → 36」和改后正文。
+  用的是 `/api/wenfeng/preview`，只预览，不改会话状态，也不消耗模型调用。
+
+参数也是按会话存的，和档位一起写进 `state.json`。深合并，改一项不会把别的冲掉。
 
 ## 结构
 
 ```
 package.json        dsh.bundle.patch + dsh.client（web）
 cordis.patch.yml    bundle patch 层
-lib/index.js        宿主半边：状态、按会话挂载、工具调用闸门、/api/wenfeng
+lib/index.js        宿主半边：状态、按会话挂载、工具调用闸门、两档提示词、/api/wenfeng
+lib/deslop.js       去 AI 味引擎：规则表、体检、改写、标点规整（纯函数，无宿主依赖）
 lib/client.js       浏览器半边：conversation.input.left 里的按钮 + body 上的浮层
 locale/{zh,en}.json 面板标题/描述
 icon.svg
-test/gate.test.mjs  行为回归测试（假 ctx 复刻 ToolsService 语义）
+test/gate.test.mjs  闸门行为回归测试（假 ctx 复刻 ToolsService 语义）
+test/deslop.test.mjs 去 AI 味引擎 + HTTP 接口回归测试
 tools/asar.mjs      从 app.asar 里抽源码用的读取器（调试辅助）
 tools/zstd.mjs      解多帧 zstd 会话日志（调试辅助）
 ```
@@ -74,10 +138,11 @@ tools/zstd.mjs      解多帧 zstd 会话日志（调试辅助）
 
 ```bash
 node test/gate.test.mjs
+node test/deslop.test.mjs
 ```
 
-12 组用例，全部对照真实 `ToolsService` 语义搭的假 ctx（`view()` 的 inherited/own
-规则、`admits()`、`restrict()` 的校验、`register()` 触发 `tools/change`、
+`gate.test.mjs` 12 组用例，对照真实 `ToolsService` 语义搭的假 ctx（`view()` 的
+inherited/own 规则、`admits()`、`restrict()` 的校验、`register()` 触发 `tools/change`、
 `selectExecutor` 空 record 抛错）。覆盖：
 
 - 默认开着：工具全在、没有 restriction、没有 own 工具
@@ -85,19 +150,35 @@ node test/gate.test.mjs
 - 调用口子 → 工具全部回来、restriction 撤掉、口子自己消失、状态写成「开」
 - 连关两次不叠 restriction / 不叠口子
 - 关着的时候装了新工具，新工具同样被同一条 `allow: []` 盖住（不需要重挂）
-- 文风 + 关工具：提示词节在，但 `wenfeng_tone` 不挂
-- 文风 + 开工具：`wenfeng_tone` 挂上且可执行
+- 选档 + 关工具：提示词节在，但 `wenfeng_deslop` 不挂
+- 选档 + 开工具：`wenfeng_deslop` 挂上且可执行
 - **挂闸门失败（register 抛错）→ 工具保持全开**，修好后下一次 `tools/change` 能正常关上
 - `record.dispose()`（插件被关 / 热重载）后工具全恢复，`selectExecutor` 不抛、拿到的仍是部署默认 executor
 - 全程 `setExecutor` 调用次数为 0
 - `/check` 在人为制造的坏 executor 状态下仍能正常回答
 - UI 接口往返三轮开关，每次都干净
 
+`deslop.test.mjs` 13 组用例，覆盖：受保护内容字节不变（含路径里的 `--`）、light 一个
+字节不改但照样出清单、normal 只删引导语、max 删分句而不误删主干、台词保护、
+规则开关的两种形状（扁平 / 分档）、元信息完整、标点规整、边界（空串 / 未知档位 /
+第二遍不反弹）、HTTP 状态往返与深合并、preview 的三种用法、导出名稳定，
+以及 `#4b` 那组专门锁住纯口号分句删除的四条边界（实词 / 句首 / 整句口号 / 单分句）
+和「分句不能粘一起」。
+
 ## 接口
 
-- `GET /api/wenfeng/state?session=<id>` → `{ ok, rev, tools, tone, tones[] }`
-- `POST /api/wenfeng/state` `{ session, tools?, tone? }` → 更新并立刻对活着的 agent 生效
+- `GET /api/wenfeng/state?session=<id>` →
+  `{ ok, rev, tools, tone, deslop:{strength,punct,rules}, tones[], strengths[], rules[] }`
+  （`rules` 是当前档位的检查项清单，只在选了档位时非空）
+- `POST /api/wenfeng/state` `{ session, tools?, tone?, deslop? }` →
+  更新并立刻对活着的 agent 生效。`deslop` 深合并，可以只给 `{strength:'max'}`
+  或 `{rules:{office:{percent:false}}}`
 - `GET /api/wenfeng/check?session=<id>` → `{ ok, rev, session, state, gate, toolCount, tools, error }`
   （诊断用，走 `tools.definitions()`，不碰 executor；`gate: true` 表示工具关着且口子挂上了，
   此时 `tools` 应该恰好是 `["wenfeng_tools_on"]`）
-- `POST /api/wenfeng/preview` `{ text, strength?, seed? }` → `{ ok, text, stats, original }`
+- `POST /api/wenfeng/preview`
+  `{ text, session?, mode?, strength?, punct?, rules?, lintOnly?, punctOnly? }` →
+  `{ ok, mode, strength, text, stats, original }`；`lintOnly` 只回清单，`punctOnly` 只规整标点
+
+四个接口都带 `rev`，值是 `lib/index.js` 里 `REV` 常量的副本。改完插件查一下 `rev` 有没有变，
+是判断「宿主到底加载的是新代码还是旧代码」最快的手段 —— 没变就说明宿主没重载。
