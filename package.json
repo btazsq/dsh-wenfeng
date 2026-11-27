@@ -27,6 +27,7 @@
   "files": [
     "lib/index.js",
     "lib/deslop.js",
+    "lib/prompt.js",
     "lib/client.js",
     "cordis.patch.yml",
     "icon.svg",

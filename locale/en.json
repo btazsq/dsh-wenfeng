@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Style",
-    "description": "Change the writing style from the composer: a tool-call switch and a de-AI optimizer (office docs / fiction) with strength, punctuation and per-check parameters"
+    "description": "Change the writing style from the composer: a tool-call switch and a de-AI optimizer (office docs / fiction) with writing parameters, strength, punctuation and per-check toggles"
   }
 }

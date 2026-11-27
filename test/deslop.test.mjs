@@ -95,11 +95,15 @@ const NOVEL_BAD = `他一掌击碎测力碑，声音不大却带着不容置疑�
   ok('#3 office normal lowers score', r.stats.after.aiScore < r.stats.before.aiScore,
     `${r.stats.before.aiScore} -> ${r.stats.after.aiScore}`)
 
+  // 小说档从 v5 起**一个字都不改**：正文原样回，问题只进体检清单。
+  // 理由是这些句子对不对完全取决于上下文，正则猜错一次就毁原意
+  // （「他他亲哥」「怕她真的会动手」「什么？」都是实测过的坏结果）。
   const n = applyDeslop(NOVEL_BAD, { mode: 'novel', strength: 'normal' })
-  hasNot('#3 novel normal drops 这意味着', n.text, '这意味着')
-  has('#3 novel normal keeps the punch line', n.text, '他一掌击碎测力碑')
-  ok('#3 novel normal lowers score', n.stats.after.aiScore < n.stats.before.aiScore,
-    `${n.stats.before.aiScore} -> ${n.stats.after.aiScore}`)
+  check('#3 novel normal leaves the prose untouched', n.text, NOVEL_BAD)
+  ok('#3 novel normal still reports problems', n.stats.findings.length >= 3,
+    String(n.stats.findings.length))
+  ok('#3 novel normal names the lead-in rule',
+    n.stats.findings.some((f) => f.rule === 'report'), n.stats.findings.map((f) => f.rule).join(','))
 }
 
 /* ── #4b pureOnly：只删「整句都是口号」的分句 ──
@@ -137,18 +141,12 @@ const NOVEL_BAD = `他一掌击碎测力碑，声音不大却带着不容置疑�
   check('#4b light still touches nothing', lite.text, '凝心聚力、真抓实干、提质增效。')
 }
 
-/* ── #4 max：动结构，但只删命中的那个分句，不毁句子 ── */
+/* ── #4 max：办公档 max 才动结构；小说档连 max 也不改写正文 ── */
 {
   const n = applyDeslop(NOVEL_BAD, { mode: 'novel', strength: 'max' })
-  hasNot('#4 novel max drops 命运的齿轮', n.text, '命运的齿轮')
-  has('#4 novel max keeps the action that preceded it', n.text, '所有人都震惊了')
-  // 单独成段、整句都是套话的，整句删掉才对（长度闸 + 白名单收尾词双保险）。
-  hasNot('#4 novel max drops a pure-boilerplate paragraph', n.text, '这一夜注定无人入眠')
-  // 否定翻转现在只报不改（见 #4c），原文必须一字不动。
-  has('#4 novel max leaves negate-then-flip alone', n.text, '不是他不想赢，而是他输不起')
-  // 引导语能安全删掉时才删。
-  has('#4 novel max drops the lead-in and keeps the rest', n.text, '他必须往前走')
-  hasNot('#4 novel max lead-in is gone', n.text, '这意味着')
+  check('#4 novel max still leaves the prose untouched', n.text, NOVEL_BAD)
+  ok('#4 novel max still reports', n.stats.findings.length > 0, String(n.stats.findings.length))
+  ok('#4 novel max changes nothing', n.stats.changed === false, String(n.stats.changed))
 
   const o = applyDeslop(OFFICE_BAD, { mode: 'office', strength: 'max' })
   hasNot('#4 office max drops the boilerplate ending', o.text, '谱写高质量发展新篇章')
@@ -156,11 +154,13 @@ const NOVEL_BAD = `他一掌击碎测力碑，声音不大却带着不容置疑�
 }
 
 /* ── #4c 反例回归：这些句子机器猜错一次就毁原意，必须一字不动 ──
- * 每一条都是实测过的坏结果（旧版 `notis` 用 to:'$1' 机械展开造成的）：
+ * 每一条都是实测过的坏结果（旧版引擎造成的）：
  *   他不是别人，是他亲哥   → 他他亲哥           主语重复
  *   这不是退让，是等一个机会 → 这等一个机会       主语错位
  *   「不是怕她，是怕她真的会动手」 → 怕她真的会动手 丢掉主体，意思变了
  * 「这意味着什么？」「由此可见端倪。」删引导语会剩「什么？」「端倪。」。
+ * 整句套话（「这一夜，注定无人入眠。」）现在也只是报、不删 —— 单句成段时
+ * 删一半等于抹掉落点，交给提示词那一半去处理。
  */
 {
   const untouched = [
@@ -174,28 +174,36 @@ const NOVEL_BAD = `他一掌击碎测力碑，声音不大却带着不容置疑�
     '这是命运的齿轮。',
     '他这一夜注定要失眠，但他不在乎。',
     '声音不大，却平静得像在宣判。',
-    // 长度闸：句子够长就说明后面挂着真事，套话词对上了也不许整句删。
     '命运的齿轮，从他出生那天起就咬得死死的。',
     '这一夜注定不平凡，他杀了人。',
+    '这一夜，注定无人入眠。',
+    '命运的齿轮，已经开始转动。',
+    '新的篇章，就要开始了。',
+    '这意味着他必须往前走。',
+    '所有人都震惊了，命运的齿轮开始转动。',
   ]
   for (const src of untouched) {
     const r = applyDeslop(src, { mode: 'novel', strength: 'max', punct: false })
     check(`#4c untouched: ${src}`, r.text, src)
   }
 
-  // 整句就是套话的，删掉才对 —— 守卫不是为了把功能关掉。
-  for (const src of ['这一夜，注定无人入眠。', '命运的齿轮，已经开始转动。', '新的篇章，就要开始了。']) {
+  // 这些句子仍然要被点名（不改，但要报出来 —— 体检清单是这一档的主要产出）。
+  for (const src of ['这一夜，注定无人入眠。', '命运的齿轮，已经开始转动。']) {
     const r = applyDeslop(src, { mode: 'novel', strength: 'max', punct: false })
-    check(`#4c pure boilerplate dropped: ${src}`, r.text, '')
+    ok(`#4c reported: ${src}`, r.stats.findings.some((f) => f.rule === 'abstract'),
+      r.stats.findings.map((f) => f.rule).join(','))
   }
-
-  // 能安全删的仍要删。
-  const ok = applyDeslop('这意味着他必须往前走。', { mode: 'novel', strength: 'max', punct: false })
-  check('#4c safe lead-in still dropped', ok.text, '他必须往前走。')
-
-  const mid = applyDeslop('所有人都震惊了，命运的齿轮开始转动。', { mode: 'novel', strength: 'max', punct: false })
-  has('#4c real clause survives', mid.text, '所有人都震惊了')
-  hasNot('#4c grand summation dropped', mid.text, '命运的齿轮')
+  for (const src of ['这意味着他必须往前走。']) {
+    const r = applyDeslop(src, { mode: 'novel', strength: 'max', punct: false })
+    ok(`#4c reported lead-in: ${src}`, r.stats.findings.some((f) => f.rule === 'report'),
+      r.stats.findings.map((f) => f.rule).join(','))
+  }
+  {
+    const src = '所有人都震惊了，命运的齿轮开始转动。'
+    const r = applyDeslop(src, { mode: 'novel', strength: 'max', punct: false })
+    ok('#4c reported grand summation', r.stats.findings.some((f) => f.rule === 'abstract'),
+      r.stats.findings.map((f) => f.rule).join(','))
+  }
 }
 
 /* ── #5 台词里的口语不动（skipQuoted） ── */
@@ -356,7 +364,8 @@ async function call(method, url, body) {
   ok('#11 preview ok', full.ok === true)
   check('#11 preview uses session mode', full.mode, 'novel')
   check('#11 preview uses session strength', full.strength, 'max')
-  hasNot('#11 preview actually rewrote', full.text, '命运的齿轮')
+  // 小说档只体检：正文原样回来，改动数为 0。
+  check('#11 preview leaves novel prose alone', full.text, NOVEL_BAD)
   check('#11 preview echoes original', full.original, NOVEL_BAD)
   ok('#11 preview has findings', Array.isArray(full.stats.findings), String(full.stats.findings.length))
 
@@ -377,6 +386,95 @@ async function call(method, url, body) {
 
   const perRule = await call('POST', '/api/wenfeng/preview', { session: sid, text: NOVEL_BAD, lintOnly: true, rules: { novel: { abstract: false } } })
   ok('#11 preview rules override works', !perRule.lint.findings.some((f) => f.rule === 'abstract'))
+}
+
+/* ── #13 写作参数：真的进了系统提示词，也真的按会话存 ──
+ * 这一组防的是「面板上有参数、但改了什么也没发生」：
+ * 参数必须出现在拼出来的提示词里，关掉的检查项必须从自查段消失。
+ */
+{
+  const { buildPrompt, defaultParams, normalizeParams, paramMeta } = await import('../lib/prompt.js')
+
+  // 两档的默认提示词都能拼出来，且不留未替换的占位符。
+  for (const mode of ['office', 'novel']) {
+    const groups = ruleGroups(mode)
+    const text = buildPrompt(mode, defaultParams(mode), {
+      strength: 'normal',
+      rules: groups.map((g) => g.id),
+      ruleLabels: groups,
+    })
+    ok(`#13 ${mode} prompt is non-empty`, text.length > 500, String(text.length))
+    hasNot(`#13 ${mode} prompt has no leftover placeholder`, text, '{{')
+    for (const g of groups) has(`#13 ${mode} prompt checks ${g.id}`, text, g.label)
+    has(`#13 ${mode} prompt points at the tool`, text, 'wenfeng_deslop')
+  }
+
+  // 参数改了就真的改提示词 —— 这是「参数不是摆设」的核心断言。
+  const base = buildPrompt('novel', defaultParams('novel'), { strength: 'normal' })
+  const first = buildPrompt('novel', { ...defaultParams('novel'), pov: 'first' }, { strength: 'normal' })
+  ok('#13 novel pov=first changes the prompt', first !== base)
+  has('#13 novel pov=first says 第一人称', first, '第一人称')
+  const mystery = buildPrompt('novel', { ...defaultParams('novel'), genre: 'mystery' }, { strength: 'normal' })
+  ok('#13 novel genre=mystery changes the prompt', mystery !== base)
+
+  // 具体到办公档：文种、篇幅、序号习惯三条都要有独立差别。
+  const documentBase = buildPrompt('office', defaultParams('office'), { strength: 'normal' })
+  const notice = buildPrompt('office', { ...defaultParams('office'), docType: 'notice' }, { strength: 'normal' })
+  ok('#13 office docType=notice changes the prompt', notice !== documentBase)
+  const long = buildPrompt('office', { ...defaultParams('office'), len: 'long' }, { strength: 'normal' })
+  ok('#13 office len=long changes the prompt', long !== documentBase)
+
+  // 关掉的检查项不再要求自查（关了还提示等于没关）。
+  const only = buildPrompt('novel', defaultParams('novel'), {
+    strength: 'normal',
+    rules: ['notis'],
+    ruleLabels: ruleGroups('novel'),
+  })
+  has('#13 remaining rule still listed', only, '不是A而是B')
+  // 只看「自查」那一段：正文里本来就会提到这些毛病，不能拿它当断言对象。
+  const checklist = only.slice(only.indexOf('### 写完自查这几项'))
+  hasNot('#13 disabled rule dropped from checklist', checklist, '对称排比')
+  hasNot('#13 disabled rule dropped from checklist 2', checklist, '镜头式开头')
+
+  // 力度说明也要跟着变。
+  const light = buildPrompt('novel', defaultParams('novel'), { strength: 'light' })
+  has('#13 strength note follows the setting', light, '「轻」')
+
+  // 非法值退回缺省，不会把提示词拼出空洞。
+  check('#13 bad param falls back', normalizeParams('novel', { pov: 'nope', slang: 'yes' }),
+    defaultParams('novel'))
+  const defs = paramMeta('novel')
+  ok('#13 meta exposes labels but not the prompt text',
+    defs.every((d) => d.label && d.hint && d.text === undefined && d.onText === undefined),
+    JSON.stringify(defs.map((d) => d.id)))
+}
+
+/* ── #13b HTTP：参数经面板往返，深合并不冲掉别的档 ── */
+{
+  const sid = 'sess-params'
+  await call('POST', '/api/wenfeng/state', { session: sid, tone: 'novel' })
+  const meta = await call('GET', `/api/wenfeng/state?session=${sid}`)
+  ok('#13b params listed for the mode', meta.params.length >= 5, String(meta.params.length))
+  ok('#13b params carry labels', meta.params.every((p) => p.label && p.hint))
+  check('#13b params carry no prompt text', meta.params.every((p) => p.text === undefined), true)
+
+  const a = await call('POST', '/api/wenfeng/state', { session: sid, deslop: { params: { novel: { pov: 'first' } } } })
+  check('#13b param saved', a.deslop.params.novel.pov, 'first')
+  const b = await call('POST', '/api/wenfeng/state', { session: sid, deslop: { params: { novel: { genre: 'mystery' } } } })
+  check('#13b earlier param survives', b.deslop.params.novel.pov, 'first')
+  check('#13b new param applied', b.deslop.params.novel.genre, 'mystery')
+
+  // 切到办公档改参数，不能把小说档的桶冲掉。
+  await call('POST', '/api/wenfeng/state', { session: sid, tone: 'office' })
+  const c = await call('POST', '/api/wenfeng/state', { session: sid, deslop: { params: { office: { docType: 'notice' } } } })
+  check('#13b office param saved', c.deslop.params.office.docType, 'notice')
+  check('#13b novel bucket untouched', c.deslop.params.novel.pov, 'first')
+  check('#13b strength untouched by params', c.deslop.strength, 'normal')
+
+  // 非法参数一律不落盘。
+  const d = await call('POST', '/api/wenfeng/state', { session: sid, deslop: { params: { office: { docType: 'nope', bogus: 1 } } } })
+  check('#13b invalid param rejected', d.deslop.params.office.docType, 'general')
+  check('#13b unknown param dropped', d.deslop.params.office.bogus, undefined)
 }
 
 /* ── #12 工具定义 ── */
