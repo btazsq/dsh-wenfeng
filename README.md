@@ -74,12 +74,31 @@ schema 不合法），就整段放弃、工具保持全开 —— 宁可工具�
 
 两半，分工是「**提示词管新写的，工具管已经写好的**」：
 
-- **提示词**（主力）：`lib/prompt.js` 按档位 + 面板参数**现场组装**一节系统提示词
+- **提示词**（常驻那半）：`lib/prompt.js` 按档位 + 面板参数**现场组装**一节系统提示词
   （order 921）。办公文档一档讲真实公文长什么样、必须清掉的七种痕迹、判断强度怎么
   对上事实、收尾口气；小说一档讲三条铁律、开写前定三件事、节奏、活人感从哪来、
   十条硬禁令、误伤警告、改稿六步与改稿权限。**改参数会重新挂提示词**（`promptKey`
   里含参数的 JSON），所以面板上的每个选项都真的影响模型一开始怎么写。
+- **技能**（深度那半）：`lib/skill.js` 生成 `wenfeng-office` / `wenfeng-novel` 两份手册，
+  用 `ctx.skills.register()` 挂进当前会话的技能目录，模型需要时自己调 `skill` 工具加载。
+  系统提示词里只放一句「要写长稿或改整篇，先加载这份」，正文一个字都不抄进提示词。
 - **确定性工具 `wenfeng_deslop`**：把已经写好的话过一遍机器能做的清理。
+
+### 为什么还要一份技能
+
+系统提示词每轮都在上下文里，写长了就是负担；写短了只能给判据，给不了对照表和流程。
+所以拆成两层：**提示词给「别写成什么样」的常驻约束，技能给「具体怎么改」的深度手册**。
+
+- 技能正文**不含任何会话参数**（它是无状态构建的），两档固定两份，可以被全局兜底挂载。
+  当前会话到底选了哪些参数，看系统提示词那一节 —— 技能里明确写了这一点，避免模型
+  拿通用手册跟本次设置打架。
+- 挂载优先走 agent 自己的 scope，只有开了这一档的会话能在技能目录里看见它；那个
+  scope 上够不到 `skills` 服务时退回全局挂一份，并做引用计数（同名技能同层「先到先
+  得」，两个会话都退到全局时，最后一个走了才真摘，否则 A 关档位会把 B 的技能一起摘掉）。
+- **工具调用关着时不挂技能**：闸门会连 `skill` 工具本身一起藏掉，目录根本不注入，
+  挂了也没人看得见；提示词里那一节「深度手册」也跟着 `tools` 开关一起消失。
+- 从 `/api/wenfeng/check` 的 `skill` 字段能看出某个会话实际挂上了哪个（`none` 表示没挂）。
+
 
 ### 小说档只体检、不改写
 
@@ -148,6 +167,8 @@ schema 不合法），就整段放弃、工具保持全开 —— 宁可工具�
   hover 显示该项在查什么。**关掉的检查项不会再出现在提示词的「写完自查」清单里。**
 - **试一段**：贴一段文字当场看效果，显示「AI 味指数 78 → 36」和改后正文。
   用的是 `/api/wenfeng/preview`，只预览，不改会话状态，也不消耗模型调用。
+- 最下面一行会显示这一档挂上的技能名（比如 `wenfeng-novel`）。技能没挂上就不显示，
+  免得骗人。
 
 参数也是按会话存的，和档位一起写进 `state.json`。深合并，改一项不会把别的冲掉；
 两档各有自己的参数桶，切档不会互相覆盖。
@@ -157,8 +178,9 @@ schema 不合法），就整段放弃、工具保持全开 —— 宁可工具�
 ```
 package.json        dsh.bundle.patch + dsh.client（web）
 cordis.patch.yml    bundle patch 层
-lib/index.js        宿主半边：状态、按会话挂载、工具调用闸门、/api/wenfeng
+lib/index.js        宿主半边：状态、按会话挂载、工具调用闸门、技能注册、/api/wenfeng
 lib/prompt.js       两档提示词：参数定义、缺省值规整、按参数现场组装（纯函数）
+lib/skill.js        两档深度手册：技能名/描述/加载时机/正文（纯函数，无会话状态）
 lib/deslop.js       去 AI 味引擎：规则表、体检、改写、标点规整（纯函数，无宿主依赖）
 lib/client.js       浏览器半边：conversation.input.left 里的按钮 + body 上的浮层
 locale/{zh,en}.json 面板标题/描述
@@ -176,7 +198,7 @@ node test/gate.test.mjs
 node test/deslop.test.mjs
 ```
 
-`gate.test.mjs` 12 组用例，对照真实 `ToolsService` 语义搭的假 ctx（`view()` 的
+`gate.test.mjs` 13 组用例，对照真实 `ToolsService` 语义搭的假 ctx（`view()` 的
 inherited/own 规则、`admits()`、`restrict()` 的校验、`register()` 触发 `tools/change`、
 `selectExecutor` 空 record 抛错）。覆盖：
 
@@ -185,15 +207,16 @@ inherited/own 规则、`admits()`、`restrict()` 的校验、`register()` 触发
 - 调用口子 → 工具全部回来、restriction 撤掉、口子自己消失、状态写成「开」
 - 连关两次不叠 restriction / 不叠口子
 - 关着的时候装了新工具，新工具同样被同一条 `allow: []` 盖住（不需要重挂）
-- 选档 + 关工具：提示词节在，但 `wenfeng_deslop` 不挂
-- 选档 + 开工具：`wenfeng_deslop` 挂上且可执行
+- 选档 + 关工具：提示词节在，但 `wenfeng_deslop` 不挂、技能也不挂（闸门会藏掉 `skill` 工具）
+- 选档 + 开工具：`wenfeng_deslop` 挂上且可执行、对应技能出现在技能目录里
+- 切档换技能：novel → `wenfeng-novel`，切 office → `wenfeng-office`，切回默认两样都撤掉
 - **挂闸门失败（register 抛错）→ 工具保持全开**，修好后下一次 `tools/change` 能正常关上
 - `record.dispose()`（插件被关 / 热重载）后工具全恢复，`selectExecutor` 不抛、拿到的仍是部署默认 executor
 - 全程 `setExecutor` 调用次数为 0
 - `/check` 在人为制造的坏 executor 状态下仍能正常回答
 - UI 接口往返三轮开关，每次都干净
 
-`deslop.test.mjs` 16 组用例，覆盖：受保护内容字节不变（含路径里的 `--`）、light 一个
+`deslop.test.mjs` 17 组用例，覆盖：受保护内容字节不变（含路径里的 `--`）、light 一个
 字节不改但照样出清单、normal 只删引导语、max 删分句而不误删主干、台词保护、
 规则开关的两种形状（扁平 / 分档）、元信息完整、标点规整、边界（空串 / 未知档位 /
 第二遍不反弹）、HTTP 状态往返与深合并、preview 的三种用法、导出名稳定，
@@ -209,21 +232,27 @@ inherited/own 规则、`admits()`、`restrict()` 的校验、`register()` 触发
 - `#13` 提示词组装：两档都非空、没有残留 `{{`、每个检查项都出现在提示词里、
   改参数（人称 / 类型 / 文种 / 篇幅）必须真的改变提示词、关掉的检查项不能出现在
   「写完自查」那一段（只看那一段，因为正文本来就会提到这些毛病名）；
-- `#13b` 参数深合并：两档参数桶互不覆盖、非法值退回缺省、未知键丢弃。
+- `#13b` 参数深合并：两档参数桶互不覆盖、非法值退回缺省、未知键丢弃；
+- `#14` 技能：两档名字合 kebab-case、`source` 是 `dsh-wenfeng`、正文有足够体量和小标题、
+  正文里不能留 `{{` 模板或会话参数；提示词里有技能名和「怎么加载」，`skill: null` 时
+  整节消失，且这一节排在「交给工具」之前。
 
 ## 接口
 
 - `GET /api/wenfeng/state?session=<id>` →
-  `{ ok, rev, tools, tone, deslop:{strength,punct,rules,params}, tones[], strengths[], rules[], params[] }`
+  `{ ok, rev, tools, tone, deslop:{strength,punct,rules,params}, tones[], strengths[], rules[], params[], skill, skills }`
   （`rules` 是当前档位的检查项清单，`params` 是当前档位的写作参数定义，
-  两者都只在选了档位时非空）
+  两者都只在选了档位时非空；`skill` 是当前档位的技能名与描述，
+  `skills` 表示技能服务本身在不在）
 - `POST /api/wenfeng/state` `{ session, tools?, tone?, deslop? }` →
   更新并立刻对活着的 agent 生效，返回结构和 GET 一致。`deslop` 深合并，可以只给
   `{strength:'max'}`、`{rules:{office:{percent:false}}}` 或
   `{params:{novel:{pov:'first'}}}`
-- `GET /api/wenfeng/check?session=<id>` → `{ ok, rev, session, state, gate, toolCount, tools, error }`
+- `GET /api/wenfeng/check?session=<id>` →
+  `{ ok, rev, session, state, gate, toolCount, tools, skill, error }`
   （诊断用，走 `tools.definitions()`，不碰 executor；`gate: true` 表示工具关着且口子挂上了，
-  此时 `tools` 应该恰好是 `["wenfeng_tools_on"]`）
+  此时 `tools` 应该恰好是 `["wenfeng_tools_on"]`；`skill` 是这个会话实际挂上的技能名，
+  `none` 表示没挂）
 - `POST /api/wenfeng/preview`
   `{ text, session?, mode?, strength?, punct?, rules?, lintOnly?, punctOnly? }` →
   `{ ok, mode, strength, text, stats, original }`；`lintOnly` 只回清单，`punctOnly` 只规整标点

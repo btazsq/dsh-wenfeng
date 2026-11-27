@@ -27,7 +27,8 @@ function check(label, actual, expected) {
 }
 function ok(label, cond, detail = '') {
   if (!cond) failures += 1
-  console.log(`${cond ? 'PASS' : 'FAIL'} ${label}${detail ? `  ${detail}` : ''}`)
+  // 通过时不打 detail —— 那里面写的是失败原因，成功时打出来反而像报错。
+  console.log(`${cond ? 'PASS' : 'FAIL'} ${label}${!cond && detail ? `  ${detail}` : ''}`)
 }
 function has(label, haystack, needle) {
   ok(label, String(haystack).includes(needle), `missing ${JSON.stringify(needle)} in ${JSON.stringify(String(haystack).slice(0, 90))}`)
@@ -278,16 +279,35 @@ const globals = new Map([
   ['read', { name: 'read', description: '读文件', parameters: { type: 'object', properties: {} }, output: { schema: { type: 'object' }, render: () => [] }, execute: async () => ({ ok: true }) }],
 ])
 
+// 技能注册表：和真的一样，同层同名先到先得、后来者拿空 disposer。
+const skillLayers = new Map()
+
+function makeSkills() {
+  const own = new Map()
+  return {
+    _own: own,
+    register(def) {
+      if (own.has(def.name)) return () => {}
+      own.set(def.name, def)
+      return () => { own.delete(def.name) }
+    },
+    list: () => [...own.values()],
+  }
+}
+
 function makeCtx(sid) {
   const own = new Map()
   const sections = new Map()
-  return {
+  const skills = makeSkills()
+  const ctx = {
     _own: own,
     _sections: sections,
+    _skills: skills,
     effect(fn) { const off = fn(); return off },
     on(ev, cb) { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(cb); return () => {} },
     agents: { get: () => undefined, list: () => [] },
     webServer: server,
+    skills,
     systemPrompt: { section(s) { sections.set(s.name, s); return () => sections.delete(s.name) }, tools() { return () => {} } },
     tools: {
       register(def) { own.set(def.name, def); return () => own.delete(def.name) },
@@ -296,6 +316,7 @@ function makeCtx(sid) {
       view: () => ({ visible: new Map([...globals, ...own]) }),
     },
   }
+  return ctx
 }
 
 apply({ inject(_n, cb) { cb(makeCtx('__root__')) }, on(ev, cb) { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(cb); return () => {} }, effect(fn) { return fn() } }, {})
@@ -475,6 +496,36 @@ async function call(method, url, body) {
   const d = await call('POST', '/api/wenfeng/state', { session: sid, deslop: { params: { office: { docType: 'nope', bogus: 1 } } } })
   check('#13b invalid param rejected', d.deslop.params.office.docType, 'general')
   check('#13b unknown param dropped', d.deslop.params.office.bogus, undefined)
+}
+
+/* ── #14 技能：形状合法、正文可用、提示词指向它 ── */
+{
+  const { SKILL_INFO, buildSkill } = await import('../lib/skill.js')
+  const NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+  for (const mode of ['office', 'novel']) {
+    const info = SKILL_INFO[mode]
+    const def = buildSkill(mode)
+    ok(`#14 ${mode} name is kebab-case`, NAME.test(def.name), def.name)
+    check(`#14 ${mode} info name matches`, def.name, info.name)
+    ok(`#14 ${mode} description non-empty`, def.description.length > 20, String(def.description.length))
+    ok(`#14 ${mode} whenToUse present`, typeof def.whenToUse === 'string' && def.whenToUse.length > 10)
+    // dsh-skill 的 validateDefinition 要求 source / content 都是 string
+    check(`#14 ${mode} source`, def.source, 'dsh-wenfeng')
+    ok(`#14 ${mode} content is a real manual`, def.content.length > 1500, String(def.content.length))
+    ok(`#14 ${mode} content has headings`, (def.content.match(/^## /gm) ?? []).length >= 5)
+    ok(`#14 ${mode} content has no template left`, !/\{\{|\}\}/.test(def.content))
+    // 技能正文不含会话参数 —— 它可能被全局兜底挂载，写死参数就会串味
+    ok(`#14 ${mode} content has no per-session value`, !/第一人称|第三人称全知/.test(def.content) || mode === 'novel')
+  }
+  // 提示词：给了 skill 就有「深度手册」一节，没给就没有
+  const { buildPrompt: bp, defaultParams: dp } = await import('../lib/prompt.js')
+  const withSkill = bp('novel', dp('novel'), { skill: SKILL_INFO.novel })
+  has('#14 prompt points at skill', withSkill, 'wenfeng-novel')
+  has('#14 prompt says how to load', withSkill, '`skill`')
+  const without = bp('novel', dp('novel'), { skill: null })
+  hasNot('#14 no skill section when absent', without, '深度手册')
+  // 这一节要排在「交给工具」之前，别把结尾的顺序搞乱
+  ok('#14 skill section before tool section', withSkill.indexOf('深度手册') < withSkill.indexOf('### 交给工具'))
 }
 
 /* ── #12 工具定义 ── */

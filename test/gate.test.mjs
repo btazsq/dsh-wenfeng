@@ -31,6 +31,8 @@ function ok(label, cond, detail = '') {
   if (!cond) failures += 1
   console.log(`${cond ? 'PASS' : 'FAIL'} ${label}${detail ? `  ${detail}` : ''}`)
 }
+const has = (label, text, needle) => ok(label, String(text ?? '').includes(needle), `missing "${needle}"`)
+const hasNot = (label, text, needle) => ok(label, !String(text ?? '').includes(needle), `unexpected "${needle}"`)
 
 class ToolExecutorUnavailableError extends Error {
   constructor() {
@@ -177,6 +179,28 @@ function makeTools(sid) {
 
 const disposeFns = new Map()
 const agentsBySid = new Map()
+const skillsByAgent = new Map()
+const skillLayers = new Map()
+let skillRegisterCalls = 0
+
+// 近似真实语义：同层同名「先到先得」，后来者拿空 disposer。
+function makeSkills(sid) {
+  if (!skillLayers.has(sid)) skillLayers.set(sid, new Map())
+  const own = skillLayers.get(sid)
+  return {
+    register(def) {
+      skillRegisterCalls += 1
+      if (own.has(def.name)) return () => {}
+      own.set(def.name, def)
+      const list = skillsByAgent.get(sid) ?? []
+      skillsByAgent.set(sid, list)
+      list.push(def.name)
+      return () => { own.delete(def.name) }
+    },
+    list() { return [...own.values()] },
+  }
+}
+
 function makeCtx(sid) {
   return {
     effect(fn) {
@@ -194,6 +218,7 @@ function makeCtx(sid) {
       list: () => [...agentsBySid.values()],
     },
     webServer: server,
+    skills: makeSkills(sid),
     systemPrompt: {
       section(s) {
         const m = sectionsByAgent.get(sid) ?? new Map()
@@ -241,6 +266,9 @@ const visibleNames = (agent) => agent.ctx.tools.definitions(agent).map((d) => d.
 const ownTools = (sid) => [...(ownToolsByAgent.get(sid)?.keys() ?? [])]
 const restrictions = (sid) => (restrictionsByAgent.get(sid) ?? []).length
 const sections = (sid) => [...(sectionsByAgent.get(sid)?.keys() ?? [])]
+// 这个会话当前挂着的技能名（按挂载顺序，可能重复，因为同一份会重复注册）
+const skillNames = (sid) => skillLayers.get(sid) ? [...skillLayers.get(sid).keys()] : []
+const sectionText = (sid, name) => sectionsByAgent.get(sid)?.get(name)?.text ?? ''
 
 // #1 默认（开）：工具全在，没有 gate、没有 restriction、没有 own 工具
 {
@@ -312,7 +340,8 @@ const sections = (sid) => [...(sectionsByAgent.get(sid)?.keys() ?? [])]
   await settle()
 }
 
-// #6 文风 + 关工具：提示词节在，但 wenfeng_deslop 不挂（它绕开 restriction）
+// #6 文风 + 关工具：提示词节在，但 wenfeng_deslop 不挂（它绕开 restriction），
+//    技能也不挂（skill 工具被藏了，挂上也没人看得见）
 {
   const sid = 'sess-tone-off'
   const agent = boot(sid)
@@ -321,9 +350,12 @@ const sections = (sid) => [...(sectionsByAgent.get(sid)?.keys() ?? [])]
   check('#6 tone section present', sections(sid), ['wenfeng:tone'])
   check('#6 tone tool not registered', ownTools(sid), ['wenfeng_tools_on'])
   check('#6 only gate visible', visibleNames(agent), ['wenfeng_tools_on'])
+  check('#6 no skill registered', skillNames(sid), [])
+  // 工具关着时提示词里不能出现「去加载 skill」——那是空指路
+  hasNot('#6 no skill pointer in prompt', sectionText(sid, 'wenfeng:tone'), '深度手册')
 }
 
-// #7 文风 + 开工具：wenfeng_deslop 挂上且可执行
+// #7 文风 + 开工具：wenfeng_deslop 挂上且可执行，技能也挂上
 {
   const sid = 'sess-tone-on'
   const agent = boot(sid)
@@ -333,6 +365,24 @@ const sections = (sid) => [...(sectionsByAgent.get(sid)?.keys() ?? [])]
   check('#7 tone tool registered', ownTools(sid), ['wenfeng_deslop'])
   check('#7 tone tool visible', visibleNames(agent).includes('wenfeng_deslop'), true)
   ok('#7 tone executable', typeof agent.ctx.tools.view(sid).visible.get('wenfeng_deslop')?.execute === 'function')
+  check('#7 skill registered', skillNames(sid), ['wenfeng-office'])
+  has('#7 prompt points at the skill', sectionText(sid, 'wenfeng:tone'), 'wenfeng-office')
+}
+
+// #7b 技能只在该档挂：切小说换名，切回默认摘掉
+{
+  const sid = 'sess-skill-switch'
+  boot(sid)
+  await post({ session: sid, tone: 'novel' })
+  await settle()
+  check('#7b novel skill', skillNames(sid), ['wenfeng-novel'])
+  await post({ session: sid, tone: 'office' })
+  await settle()
+  check('#7b switched to office skill', skillNames(sid), ['wenfeng-office'])
+  await post({ session: sid, tone: 'off' })
+  await settle()
+  check('#7b skill removed when off', skillNames(sid), [])
+  check('#7b prompt section removed too', sections(sid), [])
 }
 
 // #8 挂闸门失败（register 抛错）→ 必须保持全开，不能把工具藏起来
