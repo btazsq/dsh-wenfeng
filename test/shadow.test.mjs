@@ -371,6 +371,72 @@ check('#8 setExecutor never called', setExecutorCalls, 0)
   check('#10 one shadow per tool', ownTools(sid), ['read', 'web_search'])
 }
 
+// #11 回归：参数名恰好叫 `description` / `title` 时不能被当成注解删掉。
+//
+// 之前的实现把 schema 里所有 `description` 键无脑删掉，结果 `properties.description`
+// 这个**真实参数**被整条删除，而 `required: ["description"]` 还留着 —— 模型会看到
+// 一个没有定义却必填的参数。受害工具实测有 pwsh / create_skill / subagent /
+// subagent_fork / workflow。这里用一个同形状的工具锁住这个行为。
+{
+  globals.set('pwsh', {
+    name: 'pwsh',
+    description: 'Run a PowerShell command. 后面还有很长一段说明会被砍掉。',
+    parameters: {
+      type: 'object',
+      title: '参数',
+      properties: {
+        description: { type: 'string', description: '命令的用途说明' },
+        command: { type: 'string', description: '要执行的命令' },
+        title: { type: 'string', description: '标题，测试 properties 里叫 title 也不许删' },
+      },
+      required: ['description', 'command'],
+    },
+    output: { schema: { type: 'object', additionalProperties: true }, render: () => [] },
+    execute: async () => ({ text: 'ok' }),
+  })
+  const sid = 'sess-desc-param'
+  const agent = boot(sid)
+  await post({ session: sid, tools: false })
+  await settle()
+  const shadow = agent.ctx.tools.view(sid).visible.get('pwsh')
+  const props = Object.keys(shadow?.parameters?.properties ?? {})
+  check('#11 properties named description survives', props.includes('description'), true)
+  check('#11 properties named title survives', props.includes('title'), true)
+  check('#11 required preserved', shadow?.parameters?.required, ['description', 'command'])
+  // 但真正的注解要删干净：properties.description 是个参数名（要留），它里面的
+  // `description` 注解（要删）—— 所以全树 `description` 键应恰好只剩 1 个（那个参数名）
+  check('#11 only the param name remains', countKeys(shadow?.parameters, 'description'), 1)
+  check('#11 param annotation gone', shadow?.parameters?.properties?.description?.description, undefined)
+  check('#11 command annotation gone', shadow?.parameters?.properties?.command?.description, undefined)
+  check('#11 parameters title dropped', shadow?.parameters?.title, undefined)
+  // 影子仍然可执行
+  check('#11 still executable', await agent.ctx.tools.execute('pwsh', {}), { text: 'ok' })
+  await post({ session: sid, tools: true })
+  globals.delete('pwsh')
+}
+
+// #12 回归：插件自己注册的 `wenfeng_tone` 也必须受工具定义语句开关管。
+//
+// 它挂在 agent 的 own scope 上，而 syncShadows 只遍历 inherited 名单，所以它
+// 拿不到通用影子。之前就漏了：切到精简后它 490 字的描述原样进了上下文。
+{
+  const sid = 'sess-tone-slim'
+  const agent = boot(sid)
+  await post({ session: sid, tools: false, tone: 'fish-tone' })
+  await settle()
+  const slim = agent.ctx.tools.view(sid).visible.get('wenfeng_tone')
+  ok('#12 tone tool present', Boolean(slim))
+  ok('#12 tone description slimmed', String(slim?.description ?? '').length <= 101, `len=${slim?.description?.length}`)
+  check('#12 tone params have no annotations', countKeys(slim?.parameters, 'description'), 0)
+  check('#12 tone params keep structure', Object.keys(slim?.parameters?.properties ?? {}), ['text', 'strength', 'seed', 'format', 'protect'])
+  check('#12 tone still executable', typeof slim?.execute, 'function')
+  // 切回完整：描述恢复长文
+  await post({ session: sid, tools: true })
+  await settle()
+  const full = agent.ctx.tools.view(sid).visible.get('wenfeng_tone')
+  ok('#12 tone description restored', String(full?.description ?? '').length > 200, `len=${full?.description?.length}`)
+}
+
 rmSync(dir, { recursive: true, force: true })
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`)
 process.exit(failures === 0 ? 0 : 1)
