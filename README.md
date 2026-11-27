@@ -28,20 +28,24 @@ schema 不合法），就整段放弃、工具保持全开 —— 宁可工具�
 顺带一提：`wenfeng_tone` 也是 own-scope 工具，绕开 restriction，所以关掉工具调用时
 它干脆不注册 —— 否则「只想留一个口子」会变成「口子 + 文风工具」。
 
-## 走过两条弯路（都留作记录）
+## 两条硬规则
 
-**`mute-v1`：绝不用 `tools.setExecutor()`。** 那一版给 agent scope 塞了一个
+**一、绝不改动工具定义。** 本插件只有两种状态：**全部工具、原样定义**，或者
+**只剩一个口子**。不会去瘦身 / 改写 / 摘注解 / 压缩任何既有工具的 `description`
+或 `parameters`。工具定义要么是原装的，要么这个工具压根不在。
+
+曾经试过一版「影子注册」：在 own scope 注册同名工具，把描述压成一句、参数注解
+摘掉，执行转发给原实现。实测能把 80 个工具的声明从 74.5 KB 压到 25.7 KB，但
+它解决不了真正的问题（压声明并不阻止模型调用），而且瘦身逻辑一旦有 bug，模型
+就会拿到残破的 schema —— 当时确实把名叫 `description` 的**参数**当成注解删了。
+既然目标只是「别调工具」，就直接把工具收走。
+
+**二、绝不用 `tools.setExecutor()`。** 早期 `mute-v1` 给 agent scope 塞了一个
 `describe()` 返回空 schemas 的 executor，是唯一能连 own-scope 工具一起盖住的办法。
 但 `setExecutor` 的 effect teardown 只做 `record.executor = void 0`，record 本身留在
 `scoped` Map 里；`selectExecutor(scope)` 沿 scope 链找到**第一个**存在的 record 就停、
 拿到 undefined 并不往父层找，而是直接抛 `ToolExecutorUnavailableError`。于是插件一
 卸载 / 热重载，该会话每轮 `turn/start` 都在 `systemPrompt.assemble()` 里炸掉，彻底卡死。
-
-**`shadow-v3/v4`：只压声明不压调用，达不到目的。** 它给每个工具在 own scope 注册一份
-同名影子，把 `description` 压成一句、参数 schema 里的注解摘掉，工具照旧可调用，本意是
-省 token。实测确实把 80 个工具的声明从 74.5 KB 压到 25.7 KB，但**用户的真实目标是让
-模型别调工具**，压声明并不阻止调用；而且工具声明在空会话里天生占 60% 的输入，再怎么
-压也有 25 KB 的结构骨架。既然要的是压制调用，就直接把工具收走，只留一个能把自己打开的口子。
 
 ## 鱼群拓扑这一档做了什么
 
