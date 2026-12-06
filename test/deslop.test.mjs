@@ -437,6 +437,9 @@ async function call(method, url, body) {
   has('#13 novel pov=first says 第一人称', first, '第一人称')
   const mystery = buildPrompt('novel', { ...defaultParams('novel'), genre: 'mystery' }, { strength: 'normal' })
   ok('#13 novel genre=mystery changes the prompt', mystery !== base)
+  const paranoid = buildPrompt('novel', { ...defaultParams('novel'), bias: 'paranoid' }, { strength: 'normal' })
+  ok('#13 novel bias=paranoid changes the prompt', paranoid !== base)
+  has('#13 novel bias=paranoid mentions 偏执', paranoid, '偏执')
 
   // 具体到办公档：文种、篇幅、序号习惯三条都要有独立差别。
   const documentBase = buildPrompt('office', defaultParams('office'), { strength: 'normal' })
@@ -453,9 +456,17 @@ async function call(method, url, body) {
   })
   has('#13 remaining rule still listed', only, '不是A而是B')
   // 只看「自查」那一段：正文里本来就会提到这些毛病，不能拿它当断言对象。
-  const checklist = only.slice(only.indexOf('### 写完自查这几项'))
+  const checklist = only.slice(only.indexOf('### 写完自查'))
   hasNot('#13 disabled rule dropped from checklist', checklist, '对称排比')
   hasNot('#13 disabled rule dropped from checklist 2', checklist, '镜头式开头')
+
+  // 提示词驱动的核心：小说正文必须体现节拍 / 卡普曼三角 / 偏见理论。
+  has('#13 novel body mentions 刺激反应单元', base, '刺激反应')
+  has('#13 novel body mentions 卡普曼三角', base, '卡普曼')
+  has('#13 novel body mentions 偏见', base, '偏见')
+  has('#13 novel body requires triangle rotating twice', base, '两次')
+  // 办公正文不应泄漏小说理论。
+  hasNot('#13 office body has no novel theory leak', documentBase, '卡普曼')
 
   // 力度说明也要跟着变。
   const light = buildPrompt('novel', defaultParams('novel'), { strength: 'light' })
