@@ -571,6 +571,49 @@ async function call(method, url, body) {
   ok('#15 writing params open by default', /h\(Collapsible, \{ title: t\('params'\), defaultOpen: true \}/.test(clientSrc))
 }
 
+/* ── #16 去 AI 味负面清单：提示词与手册都要有，且原理论不被删 ── */
+{
+  const { buildPrompt, defaultParams } = await import('../lib/prompt.js')
+  const { buildSkill } = await import('../lib/skill.js')
+  const base = buildPrompt('novel', defaultParams('novel'), { strength: 'normal' })
+  // 新负面清单的四条要点都要出现在提示词里
+  has('#16 prompt has negative-list heading', base, '去 AI 味、去文青腔、写活人')
+  has('#16 prompt bans physiology dump', base, '生理词典')
+  has('#16 prompt caps inner monologue', base, '不超过 2 句')
+  has('#16 prompt bans literary ending', base, '文艺腔升华')
+  has('#16 prompt bans coined words', base, '生造词')
+  // 原有理论必须还在（「不要删掉之前的」）
+  has('#16 prompt keeps beats', base, '刺激反应')
+  has('#16 prompt keeps triangle', base, '卡普曼')
+  has('#16 prompt keeps bias', base, '偏见')
+  has('#16 prompt keeps pitfall section', base, '写崩')
+  has('#16 prompt keeps ending reminder', base, '滔滔江水')
+
+  const novelSkill = buildSkill('novel').content
+  ok('#16 skill has negative-list', novelSkill.includes('去 AI 味、去文青腔、写活人'))
+  ok('#16 skill bans physiology dump', novelSkill.includes('生理词典'))
+  ok('#16 skill keeps beats/triangle/bias', /刺激反应/.test(novelSkill) && /卡普曼/.test(novelSkill) && /偏见/.test(novelSkill))
+}
+
+/* ── #17 小说档提示词瘦身：屏蔽办公向 section，可恢复 ── */
+{
+  // attachCraftAssemble/isOfficeNoise 是内部函数，这里通过源码契约 + 规则复现来验证，
+  // 避免为它拉起一个假的 cordis ctx。
+  const src = readFileSync(new URL('../lib/index.js', import.meta.url), 'utf8')
+  ok('#17 registers assemble hook', src.includes("'system-prompt/assemble'"))
+  ok('#17 disposes hook on sync', /record\.disposeAssemble\?\.\(\)/.test(src))
+  ok('#17 only masks in novel mode', /state\.tone === 'novel'/.test(src))
+  ok('#17 hook is a waterfall (calls next)', /await next\(\)/.test(src))
+  // 名单里必须真的包含典型的办公向 section
+  ok('#17 masks plan policy', src.includes("'plan:policy'"))
+  ok('#17 masks team policy', src.includes("'team:policy'"))
+  ok('#17 masks deliverable refs', src.includes("'ui:deliverable-file-references'"))
+  // 绝不能把核心身份 / 自己的文风节屏蔽掉（「不能删除原有」的底线）
+  const maskBlock = src.slice(src.indexOf('CRAFT_MASK_EXACT'), src.indexOf('function isOfficeNoise'))
+  ok('#17 does not mask harness identity', !maskBlock.includes('harness:identity'))
+  ok('#17 does not mask own tone section', !maskBlock.includes('wenfeng:tone'))
+}
+
 rmSync(dir, { recursive: true, force: true })
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`)
 process.exit(failures === 0 ? 0 : 1)
