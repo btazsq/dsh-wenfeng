@@ -465,6 +465,10 @@ async function call(method, url, body) {
   has('#13 novel body mentions 卡普曼三角', base, '卡普曼')
   has('#13 novel body mentions 偏见', base, '偏见')
   has('#13 novel body requires triangle rotating twice', base, '两次')
+  // 新增：开头告诉模型它的通病是「正确客观却没情绪」，并且有 AI 易写崩防坑段。
+  has('#13 novel body names the AI failure mode', base, '没有情绪')
+  has('#13 novel body has pitfall section', base, '写崩')
+  has('#13 novel body forbids plain narration', base, '严禁')
   // 办公正文不应泄漏小说理论。
   hasNot('#13 office body has no novel theory leak', documentBase, '卡普曼')
 
@@ -537,6 +541,11 @@ async function call(method, url, body) {
   hasNot('#14 no skill section when absent', without, '深度手册')
   // 这一节要排在「交给工具」之前，别把结尾的顺序搞乱
   ok('#14 skill section before tool section', withSkill.indexOf('深度手册') < withSkill.indexOf('### 交给工具'))
+  // 手册里要有「AI 易踩坑校准」和「输出前自检清单」两块，这是效果的关键。
+  const novelSkill = buildSkill('novel').content
+  ok('#14 novel skill has AI pitfall calibration', novelSkill.includes('AI 易踩坑') || novelSkill.includes('AI 的天性'))
+  ok('#14 novel skill has output checklist', novelSkill.includes('输出前自检清单'))
+  ok('#14 novel skill keeps beats/triangle/bias', /刺激反应/.test(novelSkill) && /卡普曼/.test(novelSkill) && /偏见/.test(novelSkill))
 }
 
 /* ── #12 工具定义 ── */
@@ -547,6 +556,19 @@ async function call(method, url, body) {
   const r = applyDeslop(OFFICE_BAD, { mode: 'office', strength: 'normal' })
   ok('#12 engine result is usable as tool text', r.text.length > 0)
   ok('#12 export name is stable', name === 'dsh-wenfeng', name)
+}
+
+/* ── #15 面板：长面板要能滚能折叠 ── */
+{
+  const clientSrc = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
+  ok('#15 panel has a scrollable body', clientSrc.includes("'data-wf-body'"))
+  ok('#15 panel body scrolls (overflow-y in css)', /\[data-wf-body\][^}]*overflow-y:\s*auto/.test(clientSrc))
+  ok('#15 panel is a flex column so header stays pinned', /\[data-wenfeng-panel\][^}]*display:\s*flex[^}]*flex-direction:\s*column/.test(clientSrc))
+  ok('#15 a Collapsible component exists', /function Collapsible\(/.test(clientSrc))
+  // 参数区的四大块都要各自折叠，长面板默认不会一屏铺满。
+  const groups = (clientSrc.match(/h\(Collapsible,/g) || []).length
+  ok('#15 params use collapsible groups', groups >= 3, String(groups))
+  ok('#15 writing params open by default', /h\(Collapsible, \{ title: t\('params'\), defaultOpen: true \}/.test(clientSrc))
 }
 
 rmSync(dir, { recursive: true, force: true })
