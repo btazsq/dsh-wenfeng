@@ -15,6 +15,21 @@
 
 设置是**按会话**存的，写在插件目录的 `state.json`（可用 `DSH_WENFENG_STATE` 改路径）。
 
+## 「向用户提问」开关（ask，默认关）
+
+面板上「工具调用」下面多一个**向用户提问**开关（默认「关」）。打开之后，选了档位
+（小说 / 办公文档）且工具调用没关时，会话里会多一个 wenfeng_ask 工具，系统提示词
+末尾也多一节「拿不准就问作者（向用户提问）」：
+
+- 模型在**必须由作者拍板**的事（剧情走向 / 人物设定 / 关键取舍 / 命名）上可以调用
+  wenfeng_ask 提问；questions 一次列全，每条有 id / question / header? / options? /
+  multi_select?，候选选项推荐放第一个并在 label 末尾写「(推荐)」。
+- 工具背后接的是宿主的 ctx.userQuestions.ask() 服务（主 agent 才有资格；子 agent
+  会拿到 DELEGATED_CALLER，没有界面是 NO_PROVIDER）—— 这些错误都转成可读文本
+  回给模型，不会把会话弄崩。
+- **开关关着时一个字都不提**：不注册 wenfeng_ask，提示词里也没有这一节 ——
+  不占上下文，也不让模型以为可以问人。开关、档位、工具闸门任何一项不满足都不挂。
+
 ## 「关掉后只剩一个工具」是怎么做到的
 
 `tools.restrict({ allow: [] })` 作用在 `view()` 的 **inherited 层**上
@@ -250,7 +265,7 @@ node test/gate.test.mjs
 node test/deslop.test.mjs
 ```
 
-`gate.test.mjs` 13 组用例，对照真实 `ToolsService` 语义搭的假 ctx（`view()` 的
+`gate.test.mjs` 16 组用例，对照真实 `ToolsService` 语义搭的假 ctx（`view()` 的
 inherited/own 规则、`admits()`、`restrict()` 的校验、`register()` 触发 `tools/change`、
 `selectExecutor` 空 record 抛错）。覆盖：
 
@@ -267,6 +282,7 @@ inherited/own 规则、`admits()`、`restrict()` 的校验、`register()` 触发
 - 全程 `setExecutor` 调用次数为 0
 - `/check` 在人为制造的坏 executor 状态下仍能正常回答
 - UI 接口往返三轮开关，每次都干净
+- 「向用户提问」开关（ask）：默认关时没有 wenfeng_ask、提示词一个字不提；开了才挂上工具和提示词节；跟档位 / 工具闸门联动；没有 userQuestions 服务时优雅降级
 
 `deslop.test.mjs` 17 组用例，覆盖：受保护内容字节不变（含路径里的 `--`）、light 一个
 字节不改但照样出清单、normal 只删引导语、max 删分句而不误删主干、台词保护、

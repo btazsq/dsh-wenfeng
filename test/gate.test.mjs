@@ -452,6 +452,71 @@ check('#10 setExecutor never called', setExecutorCalls, 0)
   check('#12 own tools cleared', ownTools(sid), [])
 }
 
+// #13 「向用户提问」开关：关着时一个字都不提；开了才挂 wenfeng_ask + 提示词节
+{
+  const sid = 'sess-ask-off'
+  const agent = boot(sid)
+  // 选小说档，但 ask 默认关 → 没有任何 ask 工具，提示词里也没有 wenfeng_ask
+  await post({ session: sid, tone: 'novel' })
+  await settle()
+  check('#13 default own tools (no ask)', ownTools(sid).includes('wenfeng_ask'), false)
+  check('#13 default visible (no ask)', visibleNames(agent).includes('wenfeng_ask'), false)
+  hasNot('#13 prompt silent when ask off', sectionText(sid, 'wenfeng:tone'), 'wenfeng_ask')
+}
+
+// #14 打开 ask（小说档）：wenfeng_ask 挂上，提示词多出那一节
+{
+  const sid = 'sess-ask-on'
+  const agent = boot(sid)
+  await post({ session: sid, tone: 'novel' })
+  await settle()
+  const before = sectionText(sid, 'wenfeng:tone')
+  await post({ session: sid, ask: true })
+  await settle()
+  check('#14 ask on → own tool', ownTools(sid).includes('wenfeng_ask'), true)
+  check('#14 ask on → visible', visibleNames(agent), ['read', 'web_search', 'wenfeng_deslop', 'wenfeng_ask'])
+  const after = sectionText(sid, 'wenfeng:tone')
+  has('#14 prompt mentions ask', after, 'wenfeng_ask')
+  ok('#14 prompt grew', after.length > before.length, `${before.length} → ${after.length}`)
+  // 关掉 ask → 工具和提示词节都撤掉
+  await post({ session: sid, ask: false })
+  await settle()
+  check('#14 ask off → tool gone', ownTools(sid).includes('wenfeng_ask'), false)
+  hasNot('#14 ask off → prompt silent', sectionText(sid, 'wenfeng:tone'), 'wenfeng_ask')
+}
+
+// #15 ask 要跟档位和工具闸门联动：没选档 / 工具被关时不挂
+{
+  const sid = 'sess-ask-link'
+  boot(sid)
+  await post({ session: sid, ask: true })            // 没选档
+  await settle()
+  check('#15 ask without tone → no ask tool', ownTools(sid).includes('wenfeng_ask'), false)
+  await post({ session: sid, tone: 'novel' })
+  await settle()
+  check('#15 tone + ask → ask tool', ownTools(sid).includes('wenfeng_ask'), true)
+  await post({ session: sid, tools: false })          // 工具被关
+  await settle()
+  check('#15 tools off → no ask tool', ownTools(sid).includes('wenfeng_ask'), false)
+  await post({ session: sid, tools: true })
+  await settle()
+  check('#15 tools back on → ask tool back', ownTools(sid).includes('wenfeng_ask'), true)
+}
+
+// #16 ask 工具在没有 userQuestions 服务的环境里要优雅降级
+{
+  const sid = 'sess-ask-exec'
+  const agent = boot(sid)
+  await post({ session: sid, tone: 'novel', ask: true })
+  await settle()
+  const def = agent.ctx.tools.view(sid).visible.get('wenfeng_ask')
+  ok('#16 ask executable', typeof def?.execute === 'function')
+  const out = await def.execute({ questions: [{ id: 'q1', question: '主角接下来往哪走？', options: [{ label: '进城 (推荐)' }, { label: '上山' }] }] }, {})
+  ok('#16 degrade text', typeof out?.text === 'string' && out.text.length > 0, out?.text)
+  check('#16 no throw', out?.text?.includes('向用户提问'), true)
+  const empty = await def.execute({ questions: [] }, {})
+  ok('#16 empty questions handled', typeof empty?.text === 'string', empty?.text)
+}
 rmSync(dir, { recursive: true, force: true })
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`)
 process.exit(failures === 0 ? 0 : 1)
